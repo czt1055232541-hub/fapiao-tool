@@ -357,6 +357,18 @@ def car_itinerary(text: str) -> dict:
     return out
 
 
+def date_only(value: str) -> str:
+    """把 '2026-10-31 18:13:11' / '2026-10-31T18:13:11' 一律裁成 '2026-10-31'。
+
+    XML 里的开票日期带时分秒（实测货拉拉的 XML 是 '2026-10-31 18:13:11'），
+    而 XML 优先级高于 PDF，于是干净的 PDF 日期被这个带时间的值盖掉，
+    归档文件名里出现 "2026-10-3118-13-11"。日期字段一律只要日期部分。
+    """
+    text = (value or "").strip()
+    match = re.match(r"(\d{4}-\d{2}-\d{2})", text)
+    return match.group(1) if match else text
+
+
 def invoice_number_of(text: str) -> str:
     """从任意文本里取第一个 20 位发票号码（用来把运单明细挂回它的发票）。"""
     match = re.search(r"(?<!\d)(\d{20})(?!\d)", text or "")

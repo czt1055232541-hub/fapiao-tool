@@ -57,6 +57,10 @@ _NON_TRAVEL_WORDS = (
     "信息服务", "软件", "技术服务费", "设计服务", "印刷",
     # 材料费：报销时要另附「自购材料清单」（docs/证明材料要求.md 第 2 节）
     "材料", "耗材", "货物", "试剂", "化学品", "元器件", "五金", "工具",
+    # 设备/数码采购：也是采购类，不是差旅（实测显卡+台式电脑那张被误判进差旅存疑）
+    "设备", "计算机", "电脑", "显卡", "仪器", "数码", "显示器", "服务器", "硬盘",
+    # 货运（货拉拉运电脑主机那种）
+    "货物运输", "货运",
 )
 
 
@@ -239,6 +243,22 @@ def _merge_meta(primary: Meta, fallback: Meta) -> Meta:
     return out
 
 
+def normalize_parties(meta: Meta, cfg: dict) -> Meta:
+    """修正购买方/销售方被解析颠倒的票。
+
+    解析器按「销售方在前」的版式取名，但有些发票（实测武汉圣狮那张显卡电脑票）
+    是购买方在前，于是销售方被写成了「浙江大学」。
+    判据：**已知抬头的税号出现在销售方位上 = 颠倒了**，换回来。
+    """
+    known = buyer_tax_ids(cfg)
+    buyer_is_ours = (meta.buyer_tax_id or "").upper() in known
+    seller_is_ours = (meta.seller_tax_id or "").upper() in known
+    if seller_is_ours and not buyer_is_ours:
+        meta.buyer_name, meta.seller_name = meta.seller_name, meta.buyer_name
+        meta.buyer_tax_id, meta.seller_tax_id = meta.seller_tax_id, meta.buyer_tax_id
+    return meta
+
+
 def detect_buyer(meta: Meta, full_text: str, cfg: dict) -> tuple[str, str]:
     """返回 (抬头名, 命中依据)。"""
     tax_ids = buyer_tax_ids(cfg)
@@ -292,6 +312,9 @@ def detect_kind(meta: Meta, has_itinerary: bool, text: str) -> str:
         return KIND_FLIGHT
     if any(word in joined for word in _ENTERTAIN_WORDS):
         return KIND_ENTERTAIN
+    # 货运（货拉拉运电脑主机那种）不是打车：虽有「交通运输服务」字样，但不是人坐的车
+    if any(word in joined for word in ("货物运输", "货运", "运输货物")):
+        return KIND_OTHER
     if has_itinerary or any(word in joined for word in _TAXI_WORDS):
         return KIND_TAXI
     # 携程「代订附加」这类票，行程只写在备注里：含 2026-10-04 00:42成都天府国际机场接机
@@ -368,6 +391,9 @@ def _build_record(
     xml_att: Attachment | None,
     image_att: Attachment | None,
 ) -> Record:
+    meta = normalize_parties(meta, cfg)
+    meta.issue_date = extract.date_only(meta.issue_date)
+    meta.travel_date = extract.date_only(meta.travel_date)
     kind = detect_kind(meta, itinerary_att is not None, raw_text)
     location, when, date_source = _location_and_date(meta, itinerary, group, kind, raw_text)
     buyer, _basis = detect_buyer(meta, raw_text, cfg)
@@ -416,7 +442,9 @@ def _build_record(
     record.is_airport_transfer = airport_transfer
     record.date_source = date_source
     record.needs_material_list = purpose == PURPOSE_OTHER and any(
-        word in " ".join(meta.item_names) for word in ("材料", "耗材", "货物", "试剂", "化学品", "元器件")
+        word in " ".join(meta.item_names)
+        for word in ("材料", "耗材", "货物", "试剂", "化学品", "元器件",
+                     "设备", "计算机", "电脑", "显卡", "仪器", "数码")
     )
     # 快递/运费：报销要附订单收据（顺丰邮件里那份「运单明细」就是）
     joined_items = " ".join(meta.item_names)
