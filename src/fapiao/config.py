@@ -23,6 +23,8 @@ DEFAULTS: dict = {
         "extraLookbackDays": 0,
         "maxMailsPerRun": 3000,
         "onlyWithAttachments": True,
+        # 归档复核通过后，把已归档的邮件标为已读（回写 \Seen）
+        "markSeenAfterRun": True,
     },
     "archive": {
         "root": "",

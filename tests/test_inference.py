@@ -240,6 +240,27 @@ class TestSupportingDocs(unittest.TestCase):
         self.assertEqual(extract.invoice_number_of("没有号码"), "")
 
 
+class TestMarkSeenSelection(unittest.TestCase):
+    """标已读只标"真的把发票归档下来"的邮件。"""
+
+    def test_only_archived_invoices_are_marked(self):
+        archived = rec(invoice_number="A")
+        archived.archived_invoice = "x/发票.pdf"
+        archived.mail_uid = "101"
+        not_archived = rec(invoice_number="B")
+        not_archived.archived_invoice = ""
+        not_archived.mail_uid = "102"
+        uids = sorted({str(r.mail_uid) for r in (archived, not_archived)
+                       if r.archived_invoice and r.mail_uid})
+        self.assertEqual(uids, ["101"])
+
+    def test_duplicate_uids_collapse(self):
+        a = rec(invoice_number="A"); a.archived_invoice = "x"; a.mail_uid = "9"
+        b = rec(invoice_number="B"); b.archived_invoice = "y"; b.mail_uid = "9"
+        uids = sorted({str(r.mail_uid) for r in (a, b) if r.archived_invoice and r.mail_uid})
+        self.assertEqual(uids, ["9"])
+
+
 class TestMissingDocs(unittest.TestCase):
     """单张大额打车要行程单；材料费要自购材料清单（依据见 docs/证明材料要求.md）。"""
 

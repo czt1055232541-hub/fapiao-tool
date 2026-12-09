@@ -6,7 +6,8 @@
     "windowMode": "rolling-21-to-20",
     "extraLookbackDays": 0,
     "maxMailsPerRun": 3000,
-    "onlyWithAttachments": true
+    "onlyWithAttachments": true,
+    "markSeenAfterRun": true
   },
   "archive": {
     "root": "<归档根目录>",

@@ -245,10 +245,41 @@ def run(
     if archive_cfg.get("consolidateRedundant", archive_cfg.get("consolidateOnMonthlyRun", True)):
         archive.consolidate_redundant(root, run_dir, all_records, log=log)
     verify_run(run_dir, summary, all_records)
+
+    # 归档复核通过之后，才把"这批已处理"写回邮箱（标已读）。
+    # 顺序很关键：先归档、再复核、最后才动邮箱状态 —— 标早了等于把没处理的邮件也划掉。
+    if not dry_run and replay_dir is None and mail_cfg.get("markSeenAfterRun", True):
+        marked = _mark_mailbox_seen(all_records, mail_cfg.get("mailbox") or "INBOX", cfg, log)
+        if marked:
+            summary["markedSeen"] = marked
+            report.write_summary(
+                run_dir, (cfg.get("report") or {}).get("summaryName") or "00_审计摘要.json", summary
+            )
+
     log(f"[完成] {run_dir}")
     log(f"[完成] 计入 {summary['included_invoice_count']} 张 / {summary['included_total']:.2f} 元；"
         f"存疑 {summary['excluded_invoice_count']} 张 / {summary['excluded_total']:.2f} 元")
     return RunResult(run_dir=run_dir, summary=summary, records=all_records, skipped=skipped)
+
+
+def _mark_mailbox_seen(records: list[Record], mailbox: str, cfg: dict, log=print) -> int:
+    """把已经归档出发票的邮件标为已读。
+
+    只标**真的落盘了发票**的邮件：附件被跳过（图片、运单之外的杂物）的邮件不标，
+    否则用户会以为那封已经处理完，实际什么都没归档。
+    """
+    uids = sorted({str(r.mail_uid) for r in records if r.archived_invoice and r.mail_uid})
+    if not uids:
+        return 0
+    try:
+        cred = config.resolve_credentials(cfg)
+        with mailfetch.MailFetcher(cred, timeout=60) as fetcher:
+            done = fetcher.mark_seen(mailbox, [u.encode() for u in uids], log=log)
+    except Exception as exc:  # noqa: BLE001 - 标已读失败不该让整趟运行前功尽弃
+        log(f"[采集] 标已读失败，归档不受影响：{exc}")
+        return 0
+    log(f"[采集] 已把 {done} 封已归档的邮件标为已读")
+    return done
 
 
 def _apply_year_scope(records: list[Record], include_since_year: int | None) -> None:

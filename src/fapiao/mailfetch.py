@@ -135,6 +135,27 @@ class MailFetcher:
             raise RuntimeError(f"IMAP 搜索失败：{status} {data}")
         return (data[0] or b"").split()
 
+    def mark_seen(self, mailbox: str, uids: list[bytes], log=print) -> int:
+        r"""把邮件标为已读（+FLAGS Seen）。返回成功标了几封。
+
+        只在**真的把发票归档下来之后**调用 —— 已读状态是给"这批我处理过了"用的标记，
+        标早了就等于把没处理的邮件也划掉。
+        """
+        if not uids:
+            return 0
+        # search 时用的是 readonly=True，改标记必须重新以可写方式打开
+        self.conn.select(mailbox, readonly=False)
+        done = 0
+        for start in range(0, len(uids), 50):
+            chunk = uids[start:start + 50]
+            sequence = b",".join(chunk).decode()
+            status, _data = self.conn.uid("STORE", sequence, "+FLAGS", "(\\Seen)")
+            if status == "OK":
+                done += len(chunk)
+            else:
+                log(f"[采集] 标已读失败（{len(chunk)} 封）：{status}")
+        return done
+
     def fetch_message(self, uid: bytes) -> email.message.Message | None:
         status, data = self.conn.uid("FETCH", uid, "(RFC822)")
         if status != "OK" or not data:
