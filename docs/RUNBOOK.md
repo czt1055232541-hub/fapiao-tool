@@ -42,6 +42,18 @@
 python scripts/preview.py --run-date 2026-10-20    # 会逐条打印微信入站目录的"跳过留痕"
 ```
 
+## 验证时别往磁盘根目录写
+
+想试跑又不碰真实归档时用 `--out-root`，**目标放在工作区内的 `data/_verify/`**：
+
+```bash
+python scripts/run_monthly.py --reason... --out-root "data/_verify/试跑1"
+```
+
+`data/` 已 gitignore，`cleanup.py` 也能一并清。**不要**写成 `D:\_v1`、`D:\_vA` 这类
+磁盘根目录下的临时目录 —— 做几次验证就会在根目录堆一堆 30 MB 的归档副本，还得手工清。
+（2026-12-09 实测在 D 盘根堆了 6 个，192 MB。）
+
 ## 定期清理（省空间）
 
 ```bash
