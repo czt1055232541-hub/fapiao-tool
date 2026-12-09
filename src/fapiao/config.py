@@ -23,6 +23,8 @@ DEFAULTS: dict = {
         "extraLookbackDays": 0,
         "maxMailsPerRun": 3000,
         "onlyWithAttachments": True,
+        # 阿里发票平台（淘宝）不附发票，只发下载链接；顺着链接把发票包拉下来
+        "downloadPlatformInvoices": True,
         # 归档复核通过后，把已归档的邮件标为已读（回写 \Seen）
         "markSeenAfterRun": True,
     },

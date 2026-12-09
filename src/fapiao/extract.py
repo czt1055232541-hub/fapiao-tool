@@ -357,6 +357,33 @@ def car_itinerary(text: str) -> dict:
     return out
 
 
+# 打车行程单的逐单明细：表头一行「共计N单行程，合计X元」之后才是每一单
+_RIDE_HEAD = re.compile(r"共计\s*\d+\s*单行程[^0-9]*[\d.]+\s*元")
+_RIDE_START = re.compile(r"(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})")
+_RIDE_AMOUNT = re.compile(r"(\d+(?:\.\d{1,2}))\s*元")
+
+
+def itinerary_rides(text: str) -> list[list[str]]:
+    """从打车行程单里拆出**每一单行程**，返回 [[日期, 时刻, 金额], ...]。
+
+    按「上车时间 + 金额」标识一单行程：重开发票时同一单会同时出现在新票和旧票的
+    行程单里，靠它判重（发票号码在重开时会换，不能用来判重）。
+    """
+    flat = re.sub(r"\s+", " ", text or "")
+    head = _RIDE_HEAD.search(flat)
+    if head:
+        flat = flat[head.end():]          # 切掉表头，否则「行程时间」会被当成一单
+    marks = list(_RIDE_START.finditer(flat))
+    rides: list[list[str]] = []
+    for index, match in enumerate(marks):
+        end = marks[index + 1].start() if index + 1 < len(marks) else len(flat)
+        amounts = _RIDE_AMOUNT.findall(flat[match.end():end])
+        if not amounts:
+            continue
+        rides.append([match.group(1), match.group(2), amounts[0]])
+    return rides
+
+
 def date_only(value: str) -> str:
     """把 '2026-10-31 18:13:11' / '2026-10-31T18:13:11' 一律裁成 '2026-10-31'。
 

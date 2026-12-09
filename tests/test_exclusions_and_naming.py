@@ -207,6 +207,20 @@ class TestConsolidation(unittest.TestCase):
             (folder / name).mkdir()
         self.assertEqual(archive._has_handmade_content(folder), "")
 
+    def test_force_refuses_to_wipe_handmade_content(self):
+        """--force 重建会删整个目录 —— 里面有人工文件时必须拒绝，不能删。"""
+        folder = self._make_folder("20261209月度发票归集", ["A"])
+        (folder / "货拉拉结算订单.jpg").write_bytes(b"x")
+        with self.assertRaises(PermissionError) as ctx:
+            archive.prepare_run_dir(self.root, "20261209月度发票归集", force=True)
+        self.assertIn("手工放进去", str(ctx.exception))
+        self.assertTrue((folder / "货拉拉结算订单.jpg").exists(), "拒绝之后文件必须还在")
+
+    def test_force_still_works_on_clean_folder(self):
+        folder = self._make_folder("20261209月度发票归集", ["A"])
+        archive.prepare_run_dir(self.root, "20261209月度发票归集", force=True)
+        self.assertFalse((folder / "00_审计明细.json").exists(), "干净的目录应被清空")
+
     def test_handmade_entries_are_detected(self):
         folder = self._make_folder("20260920月度发票归集(9.00)", ["A"])
         (folder / "01_浙江大学明细").mkdir()

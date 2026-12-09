@@ -64,6 +64,7 @@ def run(
             mail_cfg.get("mailbox") or "INBOX",
             staging,
             max_mails=int(mail_cfg.get("maxMailsPerRun") or 3000),
+            download_platform=bool(mail_cfg.get("downloadPlatformInvoices", True)),
             log=log,
         )
         # 微信来源排在邮箱之后：同一张发票两边都来时，去重会保留先到的邮箱记录
@@ -157,6 +158,12 @@ def run(
         if hit:
             log(f"[排除] 共排除 {len(hit)} 张；源文件未删除，只从归档与统计里剔除")
 
+    superseded = classify.drop_superseded(records)
+    if superseded:
+        total = sum(r.amount for r in superseded)
+        log(f"[查重] {len(superseded)} 张打车票被重开的发票覆盖，已剔除（{total:.2f} 元）："
+            + "、".join(sorted(r.invoice_number[-6:] for r in superseded)))
+
     kept, duplicates = classify.dedupe(records)
     for dup in duplicates:
         dup.reasons = [classify.R_DUPLICATE]
@@ -248,7 +255,9 @@ def run(
 
     # 归档复核通过之后，才把"这批已处理"写回邮箱（标已读）。
     # 顺序很关键：先归档、再复核、最后才动邮箱状态 —— 标早了等于把没处理的邮件也划掉。
-    if not dry_run and replay_dir is None and mail_cfg.get("markSeenAfterRun", True):
+    # --out-root 只是预演到临时目录，不能真去动邮箱状态
+    if (not dry_run and replay_dir is None and root_override is None
+            and mail_cfg.get("markSeenAfterRun", True)):
         marked = _mark_mailbox_seen(all_records, mail_cfg.get("mailbox") or "INBOX", cfg, log)
         if marked:
             summary["markedSeen"] = marked

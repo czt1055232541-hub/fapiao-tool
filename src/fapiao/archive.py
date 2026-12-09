@@ -20,6 +20,7 @@ PURPOSE_DIRS = {
     classify.PURPOSE_ENTERTAIN: "02_招待费",
     classify.PURPOSE_TAXI_CITY: "03_杭州市内打车票",
     classify.PURPOSE_OTHER: "04_其他费用",
+    classify.PURPOSE_MATERIAL: "05_材料费",
 }
 
 QUARANTINE = "99_存疑待人工审计"
@@ -209,6 +210,16 @@ def prepare_run_dir(root: Path, name: str, force: bool) -> Path:
                 f"确认要重建请加 --force（会先清空该目录）。"
             )
         if force:
+            # 重建会整个删掉目录。里面要是有人工放进去的东西（截图、补充凭证…），
+            # 删了就找不回来 —— 实测丢过一张「货拉拉结算订单.jpg」。
+            # 所以和冗余清理一样，先看有没有非工具生成的顶层条目，有就拒绝。
+            handmade = _has_handmade_content(run_dir)
+            if handmade:
+                raise PermissionError(
+                    f"运行目录里有手工放进去的东西，拒绝用 --force 清空：{run_dir}\n"
+                    f"  发现：{handmade}\n"
+                    f"先把它们移出去，或换一个归档根目录重跑（--out-root）。"
+                )
             try:
                 shutil.rmtree(run_dir)
             except PermissionError as exc:

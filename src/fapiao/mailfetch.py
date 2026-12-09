@@ -212,6 +212,71 @@ def classify_attachment(filename: str, role: str, text_preview: str) -> str:
     return "other"
 
 
+# 阿里发票平台（淘宝）**不附发票**，只在正文里给一个下载链接：
+#   https://einvoice.taobao.com//api/invoice/downloadMailInvoice?token=...&from=mail
+# 打开就是整个发票包（ZIP），里面每张 PDF 的名字带发票号码。
+_PLATFORM_LINK = re.compile(
+    r"https?://einvoice\.taobao\.com//?api/invoice/downloadMailInvoice\?[^\s<>\x22)\]]+"
+)
+
+
+def platform_download_links(msg: "email.message.Message") -> list[str]:
+    """从邮件**原始 HTML** 里取平台下载链接。
+
+    不能用 message_text()：它把 <a href> 剥掉了，只剩「点击下载电子发票」几个字。
+    另外 HTML 里 & 是 &amp;，不解码的话 token 后面拼不上 from=mail。
+    """
+    import html
+
+    links: list[str] = []
+    for part in msg.walk():
+        if part.get_content_type() not in ("text/html", "text/plain"):
+            continue
+        try:
+            payload = part.get_payload(decode=True) or b""
+        except Exception:  # noqa: BLE001 - 某个 part 解不开不该让整封邮件读不了
+            continue
+        charset = part.get_content_charset() or "utf-8"
+        text = html.unescape(payload.decode(charset, errors="replace"))
+        links.extend(_PLATFORM_LINK.findall(text))
+    return list(dict.fromkeys(links))
+
+
+def download_platform_invoices(
+    url: str, log=print
+) -> list[tuple[int, str, str, bytes]]:
+    """顺着平台的下载链接把发票包拉下来，拆成 (序号, 文件名, 类型, 字节)。"""
+    import io
+    import urllib.parse
+    import urllib.request
+    import zipfile
+
+    request = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+        "Accept": "*/*",
+    })
+    with urllib.request.urlopen(request, timeout=45) as response:
+        data = response.read()
+        disposition = response.headers.get("Content-Disposition") or ""
+
+    # 阿里这个接口两种形态都见过：勾了多张 -> 打包成 ZIP；只勾了一张 -> 直接给一个 PDF
+    if data[:4] == b"%PDF":
+        match = re.search(r'filename\*?=(?:UTF-8\'\')?([^";]+)', disposition)
+        name = Path(urllib.parse.unquote(match.group(1))).name if match else "阿里平台发票.pdf"
+        return [(1, name, "application/pdf", data)]
+    if data[:2] != b"PK":
+        raise ValueError(f"下载到的既不是 PDF 也不是 ZIP（前 16 字节 {data[:16]!r}）")
+
+    out: list[tuple[int, str, str, bytes]] = []
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        for index, name in enumerate(sorted(archive.namelist()), start=1):
+            base = Path(name).name.lstrip(":")   # 阿里给的文件名前带一个冒号，Windows 不能用
+            if not base.lower().endswith(".pdf"):
+                continue
+            out.append((index, base, "application/pdf", archive.read(name)))
+    return out
+
+
 def collect(
     cred: Credentials,
     since: date,
@@ -219,6 +284,7 @@ def collect(
     mailbox: str,
     staging_dir: Path,
     max_mails: int = 3000,
+    download_platform: bool = True,
     log=print,
 ) -> tuple[list[Group], int, int]:
     """连邮箱抓取窗口内的邮件，附件落盘到 staging_dir。
@@ -229,6 +295,7 @@ def collect(
     staging_dir.mkdir(parents=True, exist_ok=True)
     groups: list[Group] = []
     manifest_mails: list[dict] = []
+    failures: list[tuple[str, str]] = []
 
     with MailFetcher(cred) as fetcher:
         uids = fetcher.search_uids(mailbox, since, before)
@@ -254,7 +321,19 @@ def collect(
             )
             attachments = iter_attachments(msg)
             if not attachments:
-                continue
+                # 没有附件不代表没有发票：阿里发票平台只发一个下载链接
+                links = platform_download_links(msg)
+                if links and download_platform:
+                    try:
+                        attachments = download_platform_invoices(links[0], log=log)
+                        if attachments:
+                            log(f"[采集] 阿里发票平台：从下载链接取到 {len(attachments)} 张发票（uid={uid}）")
+                    except Exception as exc:  # noqa: BLE001 - 下载失败要让这封邮件留痕，不能静默丢
+                        log(f"[采集] 阿里发票平台下载失败（uid={uid}）：{exc}")
+                        attachments = []
+                        failures.append((uid, str(exc)))
+                if not attachments:
+                    continue
 
             items: list[Attachment] = []
             for index, filename, ctype, payload in attachments:
@@ -304,6 +383,8 @@ def collect(
     (staging_dir / MANIFEST_NAME).write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8", newline=""
     )
+    for uid, reason in failures:
+        log(f"[采集] 平台发票包下载失败（uid={uid}）：{reason}")
     saved = sum(1 for m in manifest_mails for a in m["attachments"] if a["path"])
     with_attachments = sum(1 for m in manifest_mails if any(a["path"] for a in m["attachments"]))
     log(f"[采集] 落盘 {saved} 个附件，分组成 {len(groups)} 张发票")

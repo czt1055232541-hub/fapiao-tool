@@ -27,6 +27,7 @@ R_AMOUNT_MISMATCH = "行程单金额与发票金额不一致"
 R_NO_PDF = "缺少PDF版发票文件"
 R_NOT_AN_INVOICE = "附件不像发票，未纳入整理"
 R_DOCUMENT_ONLY = "运单/对账清单不是发票，未纳入整理"
+R_SUPERSEDED = "被重开的发票覆盖（同一批行程已在新发票里）"
 
 # 强特征：出现任意一个基本可以断定这是发票版式文件；普通 PDF（论文、策略稿）不会有。
 INVOICE_MARKERS = ("电子发票", "铁路电子客票", "价税合计", "发票号码", "增值税", "发票代码")
@@ -36,6 +37,8 @@ PURPOSE_ENTERTAIN = "招待费"
 PURPOSE_TAXI_CITY = "杭州市内打车票"
 # 非差旅类：技术服务、快递收派、代订附加等。这类票不该套"必须有杭州往返闭环"的规则。
 PURPOSE_OTHER = "其他费用"
+# 采购类（材料/设备/数码/耗材…）：报销要另附自购材料清单
+PURPOSE_MATERIAL = "材料费"
 
 KIND_TAXI = "打车"
 KIND_RAIL = "动车高铁"
@@ -251,8 +254,17 @@ def normalize_parties(meta: Meta, cfg: dict) -> Meta:
     判据：**已知抬头的税号出现在销售方位上 = 颠倒了**，换回来。
     """
     known = buyer_tax_ids(cfg)
-    buyer_is_ours = (meta.buyer_tax_id or "").upper() in known
-    seller_is_ours = (meta.seller_tax_id or "").upper() in known
+    # 税号可能被 PDF 抽歪（实测阿里的票少了 1 位 0：1210000470095016Q），
+    # 所以名称也要参与判定，不能只靠税号
+    names = {(b.get("name") or "").strip() for b in (cfg.get("classify") or {}).get("buyers") or []}
+    names |= {(b.get("fullName") or "").strip() for b in (cfg.get("classify") or {}).get("buyers") or []}
+    names.discard("")
+
+    def ours(tax_id: str, name: str) -> bool:
+        return (tax_id or "").upper() in known or (name or "").strip() in names
+
+    buyer_is_ours = ours(meta.buyer_tax_id, meta.buyer_name)
+    seller_is_ours = ours(meta.seller_tax_id, meta.seller_name)
     if seller_is_ours and not buyer_is_ours:
         meta.buyer_name, meta.seller_name = meta.seller_name, meta.buyer_name
         meta.buyer_tax_id, meta.seller_tax_id = meta.seller_tax_id, meta.buyer_tax_id
@@ -274,6 +286,33 @@ def detect_buyer(meta: Meta, full_text: str, cfg: dict) -> tuple[str, str]:
         if keyword and keyword in haystack:
             return name, f"关键词 {keyword}"
     return "抬头待核", ""
+
+
+# 采购类的项目名称关键词：命中就归「材料费」（要自购材料清单）
+_PURCHASE_WORDS = (
+    "材料", "耗材", "货物", "设备", "计算机", "电脑", "显卡", "主板", "内存",
+    "硬盘", "线缆", "电线", "电缆", "配件", "元器件", "仪器", "数码", "工具", "五金",
+    "试剂", "化学品", "打印纸", "办公用品",
+)
+# 票据类型=其他 时，只有命中这些才是真的差旅（否则就是采购/杂费）
+_TRAVEL_HINTS = ("代订", "住宿", "机票", "客运", "运输", "租车", "车票", "接机", "送机")
+
+
+def _is_purchase(meta: Meta) -> bool:
+    joined = " ".join(meta.item_names) or ""
+    # 货运不是采购：货拉拉的 "*交通运输服务*货物运输" 里带「货物」两个字，
+    # 不排除的话会被归成材料费
+    if any(word in joined for word in ("货物运输", "货运", "运输货物")):
+        return False
+    return any(word in joined for word in _PURCHASE_WORDS)
+
+
+def _looks_travel(meta: Meta) -> bool:
+    joined = " ".join(meta.item_names) or ""
+    # 货运不算差旅：「货物运输」里有「运输」，不排除就会被要求行程闭环
+    if any(word in joined for word in ("货物运输", "货运", "运输货物")):
+        return False
+    return any(word in joined for word in _TRAVEL_HINTS)
 
 
 def _is_non_travel(meta: Meta) -> bool:
@@ -410,8 +449,12 @@ def _build_record(
 
     if kind == KIND_ENTERTAIN:
         purpose = PURPOSE_ENTERTAIN
-    elif kind == KIND_OTHER and _is_non_travel(meta):
-        # 技术服务 / 快递收派这类与出行无关的：归其他费用，不要求行程闭环
+    elif kind == KIND_OTHER and _is_purchase(meta):
+        # 采购类（材料/设备/数码）：归材料费，不要求行程闭环，但要自购材料清单
+        purpose = PURPOSE_MATERIAL
+    elif kind == KIND_OTHER and not _looks_travel(meta):
+        # 其余"其他"类默认不是差旅 —— 以前靠白名单，采购品名一换就漏（实测 8.82 的
+        # 电线电缆被当成差旅并要求行程闭环）。现在反过来：**没有差旅证据就不算差旅**。
         purpose = PURPOSE_OTHER
     elif kind == KIND_TAXI and location == home and not airport_transfer:
         # 机场接送是"这趟出差的头尾"，不是日常通勤 —— 即使落在杭州也算差旅费
@@ -436,16 +479,15 @@ def _build_record(
         mail_subject=group.mail.subject,
         mail_date=group.mail.date,
     )
+    if itinerary_att is not None and itinerary_att.path:
+        itin_text, _, _ = _text_of(itinerary_att.path)
+        record.rides = extract.itinerary_rides(itin_text)
     # 开支项目：按开具公司查表；备注：把日程摘要记下来供复核
     record.expense_item = expense_item(meta, cfg)
     record.remark = remark.get("desc", "")
     record.is_airport_transfer = airport_transfer
     record.date_source = date_source
-    record.needs_material_list = purpose == PURPOSE_OTHER and any(
-        word in " ".join(meta.item_names)
-        for word in ("材料", "耗材", "货物", "试剂", "化学品", "元器件",
-                     "设备", "计算机", "电脑", "显卡", "仪器", "数码")
-    )
+    record.needs_material_list = purpose == PURPOSE_MATERIAL
     # 快递/运费：报销要附订单收据（顺丰邮件里那份「运单明细」就是）
     joined_items = " ".join(meta.item_names)
     record.needs_receipt = any(word in joined_items for word in ("收派服务", "快递", "运费")) \
@@ -490,6 +532,33 @@ def _initial_reasons(
     if record.kind == KIND_TAXI and itinerary_att is None and record.location in ("城市待核", "地点待核"):
         reasons.append(R_TAXI_NO_CITY)
     return reasons
+
+
+def drop_superseded(records: list[Record]) -> list[Record]:
+    """剔除「被重开的发票覆盖」的旧打车票，返回被剔除的记录。
+
+    判据：一张打车票的**每一单行程**都能在**开票日期更晚**的发票里找到 -> 它是旧票。
+    必须带「更晚」这个方向，否则重开票和旧票互相覆盖会两边都删光（实测踩过这个循环）。
+
+    判重靠行程单的逐单明细（上车时间 + 金额），不靠发票号码 —— 重开时号码会换。
+    """
+    taxi = [r for r in records if r.kind == KIND_TAXI and r.rides]
+    dropped: list[Record] = []
+    for record in taxi:
+        mine = {(d, t, a) for d, t, a in record.rides}
+        if not mine:
+            continue
+        covered = all(
+            any((d, t, a) in {(x[0], x[1], x[2]) for x in other.rides}
+                for other in taxi
+                if other is not record and other.issue_date > record.issue_date)
+            for (d, t, a) in mine
+        )
+        if not covered:
+            continue
+        record.reasons.append(R_SUPERSEDED)
+        dropped.append(record)
+    return dropped
 
 
 def dedupe(records: list[Record]) -> tuple[list[Record], list[Record]]:

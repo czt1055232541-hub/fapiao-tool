@@ -110,6 +110,7 @@ class Record:
     needs_itinerary: bool = False      # 单张打车费超过门槛，汇总材料里必须附行程单
     needs_material_list: bool = False  # 材料费：报销时要另附自购材料清单
     needs_receipt: bool = False        # 快递/运费：报销时要另附订单收据
+    rides: list[list[str]] = field(default_factory=list)  # 行程单逐单明细 [[日期,时刻,金额]]
     supporting: list[dict] = field(default_factory=list)  # 支持材料（订单收据等），归档后带 archived 字段
     category: str = ""
     included: bool = False
