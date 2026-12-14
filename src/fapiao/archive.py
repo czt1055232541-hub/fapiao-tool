@@ -140,7 +140,8 @@ def _has_handmade_content(path: Path) -> str:
 
 
 def consolidate_redundant(
-    root: Path, run_dir: Path, records: list[Record], log=print
+    root: Path, run_dir: Path, records: list[Record],
+    window: tuple[date, date] | None = None, log=print
 ) -> list[str]:
     """把"票已经全在新目录里"的旧目录并掉。
 
@@ -173,9 +174,17 @@ def consolidate_redundant(
         if handmade:
             log(f"[合并] 保留 {path.name}：里面有非工具生成的条目（{handmade}），可能被手工加工过")
             continue
-        if (payload.get("review") or {}).get("status") == "已复核":
-            log(f"[合并] 保留 {path.name}：已复核签字，不自动清理")
+        # 同一采集窗口的旧目录就是"同一批票的另一次运行"，重跑理应替换它 ——
+        # 否则月中每补一次票就多堆一个目录（实测堆到 3 个）。窗口不同才用"已复核"兜底。
+        other_window = payload.get("window") or {}
+        same_window = (window is not None and (other_window.get("since"), other_window.get("before"))
+                       == (window[0].isoformat(), window[1].isoformat()))
+        reviewed = (payload.get("review") or {}).get("status") == "已复核"
+        if reviewed and not same_window:
+            log(f"[合并] 保留 {path.name}：已复核签字且采集窗口不同，不自动清理")
             continue
+        if reviewed and same_window:
+            log(f"[合并] {path.name} 与本次同一采集窗口，属重跑，将用新结果替换")
 
         numbers: set[str] = set()
         detail = path / "00_审计明细.json"

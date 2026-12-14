@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import archive, classify, config, exclusions, extract, mailfetch, report, wechatfetch
+from . import (archive, classify, config, exclusions, extract, mailfetch, reimburse,
+               report, wechatfetch)
 from .models import Group, Record
 from .textutil import month_range
 
@@ -248,9 +249,11 @@ def run(
         run_dir, (cfg.get("report") or {}).get("excelName") or "00_发票审计明细及汇总.xlsx",
         all_records, summary, merged_folder,
     )
+    reimburse.build(run_dir, all_records, cfg, log=log)
+
     # 判据是"票的集合"，每次运行都做（不只是执行日）：偶发补档的窄窗口本来就跟月度窗口对不上。
     if archive_cfg.get("consolidateRedundant", archive_cfg.get("consolidateOnMonthlyRun", True)):
-        archive.consolidate_redundant(root, run_dir, all_records, log=log)
+        archive.consolidate_redundant(root, run_dir, all_records, window=window, log=log)
     verify_run(run_dir, summary, all_records)
 
     # 归档复核通过之后，才把"这批已处理"写回邮箱（标已读）。

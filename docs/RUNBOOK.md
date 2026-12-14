@@ -1,5 +1,22 @@
 # 运行手册
 
+## 费用报销单
+
+每次运行会在归档目录里额外生成 `00_芯智辰光费用报销单.xlsx`（一行一个费用类别，合计在 F14）。
+
+改映射或关掉它：`config.json -> reimburseForm`
+
+```json
+{
+  "enabled": true,
+  "company": "芯智辰光",
+  "purposeToCategory": { "招待费": "招待费", "杭州市内打车票": "市内交通费" },
+  "purposeToOwnership": { "材料费": "研发类费用" }
+}
+```
+
+`purposeToCategory` 的值**必须落在模板下拉列表里**（模板 B26:B62），随便写会被 Excel 标红。
+
 ## 归档后自动标已读
 
 `config.json -> mail.markSeenAfterRun`（默认 `true`）：一趟运行**归档复核通过之后**，

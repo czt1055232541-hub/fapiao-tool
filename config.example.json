@@ -47,6 +47,26 @@
     ],
     "taxiItineraryThreshold": 200
   },
+  "reimburseForm": {
+    "enabled": true,
+    "company": "芯智辰光",
+    "template": "templates/费用报销单模板-芯智.xlsx",
+    "fileName": "00_{company}费用报销单.xlsx",
+    "payer": "",
+    "department": "",
+    "project": "",
+    "defaultOwnership": "经营类费用",
+    "purposeToCategory": {
+      "招待费": "招待费",
+      "杭州市内打车票": "市内交通费",
+      "差旅费": "差旅费",
+      "材料费": "研发材料",
+      "其他费用": "快递费"
+    },
+    "purposeToOwnership": {
+      "材料费": "研发类费用"
+    }
+  },
   "report": {
     "summaryName": "00_审计摘要.json",
     "excelName": "00_发票审计明细及汇总.xlsx",

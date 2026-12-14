@@ -52,6 +52,21 @@ DEFAULTS: dict = {
         # 单张打车费超过这个数（元），汇总材料里必须附行程单。
         "taxiItineraryThreshold": 200,
     },
+    # 费用报销单：把某一家公司的费用汇总成一张表（一行一个费用类别）
+    "reimburseForm": {
+        "enabled": True,
+        "company": "",
+        "template": "templates/费用报销单模板-芯智.xlsx",
+        "fileName": "00_{company}费用报销单.xlsx",
+        "payer": "",
+        "department": "",
+        "project": "",
+        "defaultOwnership": "经营类费用",
+        # 用途 -> 模板里的「费用类别」（必须落在模板下拉列表里）
+        "purposeToCategory": {},
+        # 用途 -> 「归属类型」（研发类费用 / 经营类费用）
+        "purposeToOwnership": {},
+    },
     "report": {
         "summaryName": "00_审计摘要.json",
         "excelName": "00_发票审计明细及汇总.xlsx",
